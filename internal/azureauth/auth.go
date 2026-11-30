@@ -298,9 +298,10 @@ func RefreshLoginCommand(tenantID, scope string) (*exec.Cmd, error) {
 	return loginCommand(tenantID, "Azure CLI sign-in refresh", args...)
 }
 
-// loginCommand disables Azure CLI's subscription selector only for the child process.
+// loginCommand disables Azure CLI's subscription selector only for the child
+// process and tolerates tenants where no Azure subscriptions are visible yet.
 func loginCommand(tenantID, purpose string, args ...string) (*exec.Cmd, error) {
-	args = append(append([]string{"login", "--tenant", tenantID}, args...), "--output", "none")
+	args = append(append([]string{"login", "--tenant", tenantID, "--allow-no-subscriptions"}, args...), "--output", "none")
 	command, err := newCLICommand(context.Background(), "az", args...)
 	if err != nil {
 		return nil, fmt.Errorf("construct %s command: %w", purpose, err)

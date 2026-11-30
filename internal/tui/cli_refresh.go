@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -38,18 +39,30 @@ func (m Model) canRefreshCLI() bool {
 }
 
 func (m Model) startCLIRefresh(scopes []string) (tea.Model, tea.Cmd) {
+	if m.accountPrincipalID == "" {
+		for _, auth := range []func(context.Context, bool, string) (azureauth.ARMAuthentication, error){m.runtime.ARMAuthentication, m.runtime.GraphAuthentication} {
+			if auth == nil {
+				continue
+			}
+			if checked, err := auth(m.tenantContext(), false, ""); err == nil && strings.TrimSpace(checked.PrincipalID) != "" {
+				m.accountPrincipalID = strings.TrimSpace(checked.PrincipalID)
+				break
+			}
+		}
+	}
 	command, err := m.runtime.CLIRefreshCommand(m.selectedTenant.ID, scopes[0])
 	if err != nil {
 		m.cliRefreshErr = err
 		m.recordActivity("Azure CLI sign-in refresh could not start", true)
-		m.refreshSummaryViewport()
+		m.updateSummaryViewportContent()
 		return m, nil
 	}
 	m.cliRefreshErr = nil
+	m.updateSummaryViewportContent()
 	m.cliRefreshCheck++
 	tenantID, checkID, remaining := m.selectedTenant.ID, m.cliRefreshCheck, scopes[1:]
 	m.recordActivity("Refreshing Azure CLI sign-in", false)
-	return m, tea.Exec(azureauth.PreserveDefaultSubscription(command), func(err error) tea.Msg {
+	return m, tea.Exec(azureauth.PreserveDefaultSubscription(command, tenantID), func(err error) tea.Msg {
 		return cliRefreshCompletedMsg{tenantID: tenantID, checkID: checkID, remaining: remaining, err: err}
 	})
 }
@@ -68,7 +81,7 @@ func (m Model) cliRefreshCompleted(msg cliRefreshCompletedMsg) (tea.Model, tea.C
 	} else {
 		m.recordActivity("Azure CLI sign-in refreshed", false)
 	}
-	m.refreshSummaryViewport()
+	m.updateSummaryViewportContent()
 	// The account check reports and clears the workflow if the sign-in switched principals.
 	return m, m.startAccountCheck(true)
 }
@@ -82,7 +95,7 @@ func (m Model) cliRefreshNote() string {
 	}
 	commands := make([]string, 0, len(scopes))
 	for _, scope := range scopes {
-		command := "az login --tenant " + m.selectedTenant.ID
+		command := "az login --tenant " + m.selectedTenant.ID + " --allow-no-subscriptions"
 		if scope != "" {
 			command += " --scope " + scope
 		}

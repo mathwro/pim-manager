@@ -15,11 +15,13 @@ import (
 )
 
 type accountCheckedMsg struct {
-	health      azureauth.AccountHealth
-	tenantID    string
-	principalID string
-	checkID     int
-	err         error
+	health       azureauth.AccountHealth
+	armPrincipal string
+	armErr       error
+	tenantID     string
+	principalID  string
+	checkID      int
+	err          error
 }
 
 func (m *Model) cancelAccountCheck() {
@@ -37,7 +39,7 @@ func (m Model) accountFresh() bool {
 }
 
 func (m *Model) startAccountCheck(force bool) tea.Cmd {
-	if m.runtime.CheckAccount == nil || m.selectedTenant.ID == "" {
+	if (m.runtime.CheckAccount == nil && m.runtime.ARMAuthentication == nil) || m.selectedTenant.ID == "" {
 		return nil
 	}
 	if force {
@@ -53,10 +55,22 @@ func (m *Model) startAccountCheck(force bool) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.tenantContext())
 	m.accountCancel = cancel
 	check := m.runtime.CheckAccount
+	armAuth := m.runtime.ARMAuthentication
 	tenantID, principalID, checkID := m.selectedTenant.ID, m.accountPrincipalID, m.accountCheck
 	return tea.Batch(func() tea.Msg {
-		health, err := check(ctx)
-		return accountCheckedMsg{health: health, tenantID: tenantID, principalID: principalID, checkID: checkID, err: err}
+		var msg accountCheckedMsg
+		msg.tenantID, msg.principalID, msg.checkID = tenantID, principalID, checkID
+		if check != nil {
+			msg.health, msg.err = check(ctx)
+		}
+		if (check == nil || (msg.err != nil && !accountUnavailableError(msg.err))) && ctx.Err() == nil && armAuth != nil {
+			if auth, armErr := armAuth(ctx, false, ""); armErr != nil {
+				msg.armErr = armErr
+			} else {
+				msg.armPrincipal = strings.TrimSpace(auth.PrincipalID)
+			}
+		}
+		return msg
 	}, m.spinner.Tick)
 }
 
@@ -71,8 +85,43 @@ func (m Model) accountChecked(msg accountCheckedMsg) (tea.Model, tea.Cmd) {
 		m.markAccountUnavailable(msg.err)
 		return m, nil
 	}
+	if accountUnavailableError(msg.armErr) {
+		m.markAccountUnavailable(msg.armErr)
+		return m, nil
+	}
 	if msg.err != nil {
+		if msg.armPrincipal != "" {
+			if m.accountPrincipalID != "" && !strings.EqualFold(m.accountPrincipalID, msg.armPrincipal) {
+				previous := m.accountPrincipalID
+				m.clearAccountWorkflow()
+				m.accountHealth = azureauth.AccountHealth{}
+				m.accountCheckedAt = time.Time{}
+				m.accountPrincipalID = msg.armPrincipal
+				m.err = principalChangedError(previous, msg.armPrincipal)
+				m.recordActivity("Account identity changed; assignments cleared", true)
+				return m, nil
+			}
+			if m.accountPrincipalID == "" {
+				m.accountPrincipalID = msg.armPrincipal
+			}
+		}
 		m.recordActivity("Account check failed", true)
+		return m, nil
+	}
+	if m.runtime.CheckAccount == nil {
+		if msg.armPrincipal != "" {
+			if m.accountPrincipalID != "" && !strings.EqualFold(m.accountPrincipalID, msg.armPrincipal) {
+				previous := m.accountPrincipalID
+				m.clearAccountWorkflow()
+				m.accountHealth = azureauth.AccountHealth{}
+				m.accountCheckedAt = time.Time{}
+				m.accountPrincipalID = msg.armPrincipal
+				m.err = principalChangedError(previous, msg.armPrincipal)
+				m.recordActivity("Account identity changed; assignments cleared", true)
+				return m, nil
+			}
+			m.accountPrincipalID = msg.armPrincipal
+		}
 		return m, nil
 	}
 	if !strings.EqualFold(msg.health.TenantID, m.selectedTenant.ID) || strings.TrimSpace(msg.health.PrincipalID) == "" {

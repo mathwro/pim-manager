@@ -135,7 +135,7 @@ func TestAzureCLILauncherStepUpClaimsAndChildEnvironment(t *testing.T) {
 			if err := json.Unmarshal(out, &child); err != nil {
 				t.Fatalf("decode child output %q: %v", out, err)
 			}
-			want := []string{"login", "--tenant", "tenant-1", "--scope", "https://management.core.windows.net//.default", "--claims-challenge", base64.StdEncoding.EncodeToString([]byte(tc.claims)), "--output", "none"}
+			want := []string{"login", "--tenant", "tenant-1", "--allow-no-subscriptions", "--scope", "https://management.core.windows.net//.default", "--claims-challenge", base64.StdEncoding.EncodeToString([]byte(tc.claims)), "--output", "none"}
 			if !reflect.DeepEqual(child.Args, want) || child.LoginExperience != "off" {
 				t.Fatalf("child = %#v, want args %#v with selector off", child, want)
 			}
@@ -152,8 +152,8 @@ func TestAzureCLILauncherRefreshLoginScopes(t *testing.T) {
 		scope string
 		want  []string
 	}{
-		{"", []string{"login", "--tenant", "tenant-1", "--output", "none"}},
-		{GraphLoginScope, []string{"login", "--tenant", "tenant-1", "--scope", "https://graph.microsoft.com//.default", "--output", "none"}},
+		{"", []string{"login", "--tenant", "tenant-1", "--allow-no-subscriptions", "--output", "none"}},
+		{GraphLoginScope, []string{"login", "--tenant", "tenant-1", "--allow-no-subscriptions", "--scope", "https://graph.microsoft.com//.default", "--output", "none"}},
 	} {
 		command, err := RefreshLoginCommand(" tenant-1 ", tc.scope)
 		if err != nil {

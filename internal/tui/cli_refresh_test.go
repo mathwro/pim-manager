@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -30,6 +31,7 @@ func cliRefreshSummaryModel(section Section, status pim.ActivationStatus, calls 
 	model.activeSection = section
 	model.screen = ScreenSummary
 	model.summary = newSummary([]pim.ActivationResult{{Assignment: pim.EligibleAssignment{ID: "a", DisplayName: "Role"}, Status: status}})
+	model.width = 140
 	model.syncSummaryViewportSize()
 	model.refreshSummaryViewport()
 	return model
@@ -55,7 +57,7 @@ func TestSummaryCLIRefreshRunsSectionLoginsThenDetectsPrincipalDrift(t *testing.
 			model := cliRefreshSummaryModel(tc.section, pim.ActivationStatusActivated, &calls)
 			model.runtime.ResetARMTokens = func() { resets++ }
 			for _, scope := range tc.scopes {
-				want := "az login --tenant tenant-1"
+				want := "az login --tenant tenant-1 --allow-no-subscriptions"
 				if scope != "" {
 					want += " --scope " + scope
 				}
@@ -117,5 +119,103 @@ func TestSummaryCLIRefreshRequiresActivatedResult(t *testing.T) {
 	model, cmd := pressSummaryKey(model, "l")
 	if cmd != nil || len(calls) != 0 || strings.Contains(model.View(), "az login --tenant") {
 		t.Fatalf("pending approval grants no access yet; refresh must not be offered, calls=%#v", calls)
+	}
+}
+
+func TestSummaryCLIRefreshDetectsPrincipalDriftWhenGraphAccountCheckFails(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		initialPrincipal string
+		withCheckAccount bool
+	}{
+		{name: "Graph /me denied after verified account", initialPrincipal: "user-1", withCheckAccount: true},
+		{name: "Graph /me denied before account verified", initialPrincipal: "", withCheckAccount: true},
+		{name: "CheckAccount unset", initialPrincipal: "user-1", withCheckAccount: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []cliRefreshCall
+			armCalls := 0
+			graphReset := false
+			model := cliRefreshSummaryModel(SectionEntra, pim.ActivationStatusActivated, &calls)
+			model.accountPrincipalID = tc.initialPrincipal
+			if tc.withCheckAccount {
+				model.runtime.CheckAccount = func(context.Context) (azureauth.AccountHealth, error) {
+					return azureauth.AccountHealth{}, errors.New("Graph self lookup: HTTP 403: Authorization_RequestDenied")
+				}
+			} else {
+				model.runtime.CheckAccount = nil
+			}
+			model.runtime.ARMAuthentication = func(context.Context, bool, string) (azureauth.ARMAuthentication, error) {
+				armCalls++
+				if armCalls == 1 && tc.initialPrincipal == "" {
+					return azureauth.ARMAuthentication{PrincipalID: "user-1", AccessToken: "arm-token-1", Satisfied: true}, nil
+				}
+				return azureauth.ARMAuthentication{PrincipalID: "user-2", AccessToken: "arm-token-2", Satisfied: true}, nil
+			}
+			model.runtime.ResetGraph = func() { graphReset = true }
+
+			model, _ = pressSummaryKey(model, "l")
+			next, cmd := model.Update(cliRefreshCompletedMsg{tenantID: "tenant-1", checkID: model.cliRefreshCheck})
+			model = runAccountCommand(next.(Model), cmd)
+			if !graphReset || model.err == nil || !strings.Contains(model.err.Error(), "principal changed from user-1 to user-2") || len(model.summary.results) != 0 {
+				t.Fatalf("expected ARM identity check to clear workflow and Graph session, graphReset=%v err=%v summary=%#v", graphReset, model.err, model.summary.results)
+			}
+		})
+	}
+}
+
+func TestStaleCLIRefreshCompletionCannotChangeResetWorkflow(t *testing.T) {
+	var calls []cliRefreshCall
+	model := cliRefreshSummaryModel(SectionGroups, pim.ActivationStatusActivated, &calls)
+	model, _ = pressSummaryKey(model, "l")
+	stale := cliRefreshCompletedMsg{
+		tenantID:  "tenant-1",
+		checkID:   model.cliRefreshCheck,
+		remaining: []string{azureauth.GraphLoginScope},
+	}
+
+	model.clearTenantWorkflow()
+	model.screen = ScreenHome
+
+	next, cmd := model.Update(stale)
+	model = next.(Model)
+	if cmd != nil || len(calls) != 1 || len(model.activityEntries) != 0 || model.cliRefreshErr != nil {
+		t.Fatalf("stale CLI refresh survived workflow reset: cmd=%v calls=%#v activity=%#v err=%v", cmd, calls, model.activityEntries, model.cliRefreshErr)
+	}
+}
+
+func TestSummaryCLIRefreshKeepsScrollPositionAndShowsFailureOnLongSummary(t *testing.T) {
+	var calls []cliRefreshCall
+	model := cliRefreshSummaryModel(SectionAzureResources, pim.ActivationStatusActivated, &calls)
+	results := make([]pim.ActivationResult, 0, 20)
+	for index := range 20 {
+		results = append(results, pim.ActivationResult{
+			Assignment: pim.EligibleAssignment{ID: fmt.Sprintf("role-%d", index), DisplayName: fmt.Sprintf("Role %02d", index)},
+			Status:     pim.ActivationStatusActivated,
+		})
+	}
+	model.height = 24
+	model.width = 100
+	model.summary = newSummary(results)
+	model.syncSummaryViewportSize()
+	model.refreshSummaryViewport()
+	model.summaryViewport.GotoBottom()
+	if model.summaryViewport.YOffset == 0 {
+		t.Fatalf("expected long summary to scroll past top")
+	}
+
+	model, _ = pressSummaryKey(model, "l")
+	next, _ := model.Update(cliRefreshCompletedMsg{tenantID: "tenant-1", checkID: model.cliRefreshCheck})
+	model = next.(Model)
+	if model.summaryViewport.YOffset == 0 {
+		t.Fatalf("successful refresh reset summary viewport scroll to top")
+	}
+
+	model.summaryViewport.GotoTop()
+	model, _ = pressSummaryKey(model, "l")
+	next, _ = model.Update(cliRefreshCompletedMsg{tenantID: "tenant-1", checkID: model.cliRefreshCheck, err: errors.New("exit status 1")})
+	model = next.(Model)
+	if view := model.View(); !strings.Contains(view, "Azure CLI sign-in refresh failed: exit status 1") {
+		t.Fatalf("long summary did not reveal refresh failure:\n%s", view)
 	}
 }

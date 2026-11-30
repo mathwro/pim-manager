@@ -1080,7 +1080,7 @@ func (m Model) startStepUp(selected []pim.EligibleAssignment, mfaRequired bool, 
 	tenantID, checkID := m.selectedTenant.ID, m.authenticationCheck
 	m.beginOperation("authentication")
 	m.recordActivity("Starting step-up authentication", false)
-	return m, tea.Exec(azureauth.PreserveDefaultSubscription(command), func(err error) tea.Msg {
+	return m, tea.Exec(azureauth.PreserveDefaultSubscription(command, tenantID), func(err error) tea.Msg {
 		return stepUpCompletedMsg{selected: selected, origin: origin, principalID: principalID, tenantID: tenantID, checkID: checkID, err: err}
 	})
 }
@@ -1381,6 +1381,7 @@ func (m *Model) clearTenantWorkflow() {
 	m.discoveryCheck++
 	m.authenticationCheck++
 	m.activationGeneration++
+	m.cliRefreshCheck++
 	m.activationTotal = 0
 	m.activationDone = 0
 	m.activationCurrent = ""

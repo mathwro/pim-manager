@@ -116,6 +116,7 @@ func (m *Model) cancelPendingWork() {
 	m.cancelScopePicker()
 	m.cancelDiscovery(true)
 	m.cancelAccountCheck()
+	m.cliRefreshCheck++
 }
 
 func (m Model) graphConnectionHeading() string {

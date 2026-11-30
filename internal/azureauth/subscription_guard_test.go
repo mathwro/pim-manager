@@ -35,22 +35,32 @@ func TestDefaultSubscriptionGuardFailingLogin(t *testing.T) {
 func TestDefaultSubscriptionGuardRestoresChangedDefault(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		defaults  []string // `az account show` results in call order; "!" fails
+		tenantID  string
+		defaults  []string // `az account show --query [id,tenantId]` TSV results in call order; "!" fails
 		loginFail bool
+		wantShows int
 		wantSet   bool
 	}{
-		{name: "login switched default to another tenant", defaults: []string{"sub-a", "sub-c"}, wantSet: true},
-		{name: "default kept", defaults: []string{"sub-a", "SUB-A"}},
-		{name: "no default before login", defaults: []string{"!"}},
-		{name: "failed login still restores", defaults: []string{"sub-a", "sub-c"}, loginFail: true, wantSet: true},
+		{name: "login switched default to another tenant", tenantID: "tenant-b", defaults: []string{"sub-a\ttenant-a", "sub-c\ttenant-b"}, wantShows: 2, wantSet: true},
+		{name: "default already in target tenant skips post-login show", tenantID: "tenant-a", defaults: []string{"sub-a\tTENANT-A"}, wantShows: 1},
+		{name: "tenant-level placeholder default in target tenant skips restore", tenantID: "tenant-a", defaults: []string{"tenant-a\ttenant-a"}, wantShows: 1},
+		{name: "default kept when target tenant unknown", defaults: []string{"sub-a\ttenant-a", "SUB-A\ttenant-a"}, wantShows: 2},
+		{name: "no default before login", tenantID: "tenant-a", defaults: []string{"!"}, wantShows: 1},
+		{name: "failed login in another tenant still restores", tenantID: "tenant-b", defaults: []string{"sub-a\ttenant-a", "sub-c\ttenant-b"}, loginFail: true, wantShows: 2, wantSet: true},
+		{name: "failed login in same tenant checks post-login default", tenantID: "tenant-a", defaults: []string{"sub-a\ttenant-a", "sub-c\ttenant-a"}, loginFail: true, wantShows: 2, wantSet: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls [][]string
-			guard := PreserveDefaultSubscription(guardLogin(t, tc.loginFail))
+			shows := 0
+			guard := PreserveDefaultSubscription(guardLogin(t, tc.loginFail), tc.tenantID)
 			guard.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
 				calls = append(calls, append([]string{name}, args...))
 				if args[1] == "set" {
 					return nil, nil
+				}
+				shows++
+				if len(tc.defaults) == 0 {
+					t.Fatalf("unexpected extra az account show call: %v", calls)
 				}
 				next := tc.defaults[0]
 				tc.defaults = tc.defaults[1:]
@@ -63,6 +73,9 @@ func TestDefaultSubscriptionGuardRestoresChangedDefault(t *testing.T) {
 			if (err != nil) != tc.loginFail {
 				t.Fatalf("Run() error = %v, want login failure %v", err, tc.loginFail)
 			}
+			if shows != tc.wantShows {
+				t.Fatalf("az account show calls = %d, want %d (%v)", shows, tc.wantShows, calls)
+			}
 			set := []string{"az", "account", "set", "--subscription", "sub-a"}
 			gotSet := len(calls) > 0 && reflect.DeepEqual(calls[len(calls)-1], set)
 			if gotSet != tc.wantSet {
@@ -73,8 +86,8 @@ func TestDefaultSubscriptionGuardRestoresChangedDefault(t *testing.T) {
 }
 
 func TestDefaultSubscriptionGuardReportsRestoreFailure(t *testing.T) {
-	defaults := []string{"sub-a", "sub-c"}
-	guard := PreserveDefaultSubscription(guardLogin(t, false))
+	defaults := []string{"sub-a\ttenant-a", "sub-c\ttenant-b"}
+	guard := PreserveDefaultSubscription(guardLogin(t, false), "tenant-b")
 	guard.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		if args[1] == "set" {
 			return []byte("ERROR: subscription not found"), errors.New("exit status 1")

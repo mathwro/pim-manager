@@ -620,6 +620,14 @@ func (m *Model) refreshSummaryViewport() {
 	m.summaryViewport.GotoTop()
 }
 
+func (m *Model) updateSummaryViewportContent() {
+	m.syncSummaryViewportSize()
+	m.summaryViewport.SetContent(m.summaryContent())
+	if m.cliRefreshErr != nil {
+		m.summaryViewport.GotoBottom()
+	}
+}
+
 func (m Model) summaryContent() string {
 	if len(m.summary.results) == 0 {
 		return mutedStyle.Render("No activation results were returned.")
