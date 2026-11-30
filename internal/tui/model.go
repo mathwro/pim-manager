@@ -44,11 +44,13 @@ const (
 )
 
 type Runtime struct {
-	Entra               AssignmentProvider
-	AzureResources      AssignmentProvider
-	Groups              AssignmentProvider
-	Tenants             TenantProvider
-	StepUpCommand       func(string, bool, string) (*exec.Cmd, error)
+	Entra          AssignmentProvider
+	AzureResources AssignmentProvider
+	Groups         AssignmentProvider
+	Tenants        TenantProvider
+	StepUpCommand  func(string, bool, string) (*exec.Cmd, error)
+	// CLIRefreshCommand builds the interactive `az login` that replaces cached Azure CLI tokens after activation.
+	CLIRefreshCommand   func(tenantID, scope string) (*exec.Cmd, error)
 	ARMAuthentication   func(context.Context, bool, string) (azureauth.ARMAuthentication, error)
 	CheckUpdate         func(context.Context) (string, error)
 	CheckAccount        func(context.Context) (azureauth.AccountHealth, error)
@@ -141,12 +143,14 @@ type Model struct {
 	// policyTargets maps assignment IDs to the scopes of the in-flight Azure policy load.
 	policyTargets map[string]string
 	// policyPrefetch marks that in-flight load as a background prefetch nobody waits on.
-	policyPrefetch bool
-	scopePicker    scopePickerState
-	err            error
-	helpVisible    bool
-	width          int
-	height         int
+	policyPrefetch  bool
+	scopePicker     scopePickerState
+	cliRefreshCheck int
+	cliRefreshErr   error
+	err             error
+	helpVisible     bool
+	width           int
+	height          int
 }
 
 type activationFormField int
@@ -338,6 +342,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleDescendantScopesDiscovered(typed)
 	case scopedAssignmentPreparedMsg:
 		return m.handleScopedAssignmentPrepared(typed)
+	case cliRefreshCompletedMsg:
+		return m.cliRefreshCompleted(typed)
 	case assignmentsDiscoveredMsg:
 		key := discoveryKey{tenantID: typed.tenantID, section: typed.section}
 		if typed.checkID != m.discoveryCheck || typed.tenantID != m.selectedTenant.ID || typed.section != m.activeSection {
@@ -531,6 +537,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancelDiscovery(true)
 		delete(m.discoveryCache, discoveryKey{tenantID: m.selectedTenant.ID, section: m.activeSection})
 		m.summary = newSummaryWithInputs(typed.results, m.summary.justification, m.summary.durations)
+		m.cliRefreshErr = nil
 		m.screen = ScreenSummary
 		m.syncSummaryViewportSize()
 		m.refreshSummaryViewport()
@@ -1073,7 +1080,7 @@ func (m Model) startStepUp(selected []pim.EligibleAssignment, mfaRequired bool, 
 	tenantID, checkID := m.selectedTenant.ID, m.authenticationCheck
 	m.beginOperation("authentication")
 	m.recordActivity("Starting step-up authentication", false)
-	return m, tea.ExecProcess(command, func(err error) tea.Msg {
+	return m, tea.Exec(azureauth.PreserveDefaultSubscription(command, tenantID), func(err error) tea.Msg {
 		return stepUpCompletedMsg{selected: selected, origin: origin, principalID: principalID, tenantID: tenantID, checkID: checkID, err: err}
 	})
 }
@@ -1162,6 +1169,11 @@ func (m Model) updateSummary(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.beginDiscovery(m.activeSection, true)
 	case tea.KeyRunes:
 		switch string(key.Runes) {
+		case "l":
+			if m.canRefreshCLI() {
+				return m.startCLIRefresh(cliRefreshScopes(m.activeSection))
+			}
+			return m, nil
 		case "h":
 			m.screen = ScreenHome
 			return m, nil
@@ -1369,6 +1381,7 @@ func (m *Model) clearTenantWorkflow() {
 	m.discoveryCheck++
 	m.authenticationCheck++
 	m.activationGeneration++
+	m.cliRefreshCheck++
 	m.activationTotal = 0
 	m.activationDone = 0
 	m.activationCurrent = ""
@@ -1393,6 +1406,7 @@ func (m *Model) clearTenantWorkflow() {
 	m.duration.SetValue("")
 	m.durationIndex = 0
 	m.summary = summary{}
+	m.cliRefreshErr = nil
 	m.err = nil
 }
 

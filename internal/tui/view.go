@@ -620,6 +620,14 @@ func (m *Model) refreshSummaryViewport() {
 	m.summaryViewport.GotoTop()
 }
 
+func (m *Model) updateSummaryViewportContent() {
+	m.syncSummaryViewportSize()
+	m.summaryViewport.SetContent(m.summaryContent())
+	if m.cliRefreshErr != nil {
+		m.summaryViewport.GotoBottom()
+	}
+}
+
 func (m Model) summaryContent() string {
 	if len(m.summary.results) == 0 {
 		return mutedStyle.Render("No activation results were returned.")
@@ -649,6 +657,9 @@ func (m Model) summaryContent() string {
 			b.WriteString("  " + warningStyle.Render("retry available"))
 		}
 		b.WriteString("\n")
+	}
+	if note := m.cliRefreshNote(); note != "" {
+		b.WriteString("\n" + note + "\n")
 	}
 	return lipgloss.NewStyle().Width(m.summaryViewport.Width).Render(b.String())
 }

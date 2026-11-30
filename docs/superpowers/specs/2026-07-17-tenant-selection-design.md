@@ -24,7 +24,7 @@ The flow becomes:
 
 - Selecting an Azure subscription.
 - Persisting a preferred tenant.
-- Running `az account set` or changing Azure CLI configuration.
+- Running `az account set` to select a tenant or changing Azure CLI configuration.
 - Selecting a different principal from the checked Azure CLI identity inside `pim-manager`.
 - Adding tenant search or filtering.
 
@@ -52,7 +52,7 @@ The selected tenant is session-local. Token retrieval uses:
 az account get-access-token --resource <resource> --tenant <tenant-id> --output json
 ```
 
-This follows Azure CLI's supported per-command tenant selection and does not mutate the active Azure CLI account. ARM authentication-context step-up uses `az login --tenant <tenant-id>` with the existing claims challenge and child-process-only subscription-selector override. Entra Roles and Groups use the tenant-bound native Graph browser session defined in the main product design.
+This follows Azure CLI's supported per-command tenant selection and does not mutate the active Azure CLI account. ARM authentication-context step-up uses `az login --tenant <tenant-id>` with the existing claims challenge and child-process-only subscription-selector override. `az login --tenant` keeps the previous default subscription only when it belongs to that tenant, so every interactive `az login` that `pim-manager` launches (step-up and the post-activation sign-in refresh) records the default subscription first and restores it with `az account set` if the login changed it. Entra Roles and Groups use the tenant-bound native Graph browser session defined in the main product design.
 
 ## Product Flow
 
@@ -173,5 +173,5 @@ Normal tests use fake Azure CLI runners and providers; they require no live Azur
 - A user with one Azure CLI tenant reaches PIM-area selection without an extra confirmation screen.
 - Every discovery and authentication token request is scoped to the selected tenant.
 - Changing tenants cannot display or activate assignments returned for the previous tenant.
-- `pim-manager` never runs `az account set` and never changes Azure CLI global configuration.
+- `pim-manager` runs `az account set` only to restore the default subscription an interactive `az login` changed, and never changes Azure CLI global configuration.
 - Existing activation security invariants remain intact: failed step-up submits nothing, principal drift blocks submission, and the checked ARM token is pinned across the batch.

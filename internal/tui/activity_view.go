@@ -210,6 +210,9 @@ func (m Model) screenHints() []keyHint {
 		} else if len(m.summary.retryableFailures()) > 0 {
 			hints = append([]keyHint{{"r", "retry failures"}}, hints...)
 		}
+		if m.canRefreshCLI() {
+			hints = append([]keyHint{{"l", "refresh az sign-in"}}, hints...)
+		}
 		return hints
 	}
 	return nil
