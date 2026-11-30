@@ -66,7 +66,7 @@ The app requires Azure CLI on `PATH` and uses your existing session. Windows `az
 az login
 ```
 
-If Azure CLI exposes more than one tenant, `pim-manager` shows a keyboard-driven tenant menu before the PIM areas. Rows use `Tenant Name (default.domain)` when available and retain the tenant ID beneath the label; name-only, domain-only, and ID-only fallbacks are supported. A single tenant is selected automatically. The choice applies only to the current `pim-manager` session: token acquisition, discovery, authentication checks, and activation use that tenant without running `az account set`.
+If Azure CLI exposes more than one tenant, `pim-manager` shows a keyboard-driven tenant menu before the PIM areas. Rows use `Tenant Name (default.domain)` when available and retain the tenant ID beneath the label; name-only, domain-only, and ID-only fallbacks are supported. A single tenant is selected automatically. The choice applies only to the current `pim-manager` session: token acquisition, discovery, authentication checks, and activation use that tenant without running `az account set`. `az login --tenant` replaces a default subscription that belongs to another tenant, so whenever `pim-manager` launches an interactive `az login` (step-up or the sign-in refresh below), it restores your previous default subscription afterward.
 
 After tenant selection, a non-blocking account check uses a tenant-scoped Azure CLI token and a live Microsoft Graph self-profile lookup. The check has a fifteen-second background deadline, including Azure CLI startup, token acquisition, and the Graph request; it does not delay navigation or role discovery. The UI distinguishes **Checking account**, **Account found**, **Account unverified**, and **Account unavailable**; finding an account does not guarantee its roles or sign-in remain active. An inconclusive check displays the failing stage and error, so a token-acquisition timeout can be distinguished from a Graph timeout or permission failure. Basic self-profile access uses `User.Read` and does not establish Graph PIM authorization.
 
@@ -77,6 +77,10 @@ An explicit missing/disabled account or unusable sign-in clears affected cached 
 Azure Resources reuses the exact checked ARM token for standard MFA-only policies; ARM/PIM remains authoritative. When an enabled Conditional Access authentication context is missing, `pim-manager` temporarily hands the terminal to interactive Azure CLI login. Complete verification in the browser; Azure CLI returns directly to the TUI without asking you to select a subscription. Subscription-selector settings change only for that child process.
 
 A batch can use one authentication context. If selected assignments require different contexts, activate them in separate batches.
+
+### Using new access in Azure CLI
+
+Azure CLI caches access tokens, and its Continuous Access Evaluation tokens can last up to 28 hours, so `az` commands may not see a just-activated role, group, or newly accessible subscription until you sign in again. When a batch has at least one `activated` result, the summary shows the `az login` commands to run, and you can press `l` to run them from the TUI: `az login --tenant <tenant-id>` refreshes ARM and the subscription list (Azure Resources and Groups), and `az login --tenant <tenant-id> --scope https://graph.microsoft.com//.default` refreshes Microsoft Graph (Entra Roles and Groups). The refresh never runs automatically; afterward the account is rechecked, and signing in as a different user clears the workflow. Setting `AZURE_IDENTITY_DISABLE_CP1=1` makes Azure CLI request 60-90 minute tokens instead, at the cost of Continuous Access Evaluation.
 
 ### Entra Roles and Groups
 

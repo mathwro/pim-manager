@@ -146,6 +146,39 @@ func TestAzureCLILauncherStepUpClaimsAndChildEnvironment(t *testing.T) {
 	}
 }
 
+func TestAzureCLILauncherRefreshLoginScopes(t *testing.T) {
+	installAzureCLILauncher(t)
+	for _, tc := range []struct {
+		scope string
+		want  []string
+	}{
+		{"", []string{"login", "--tenant", "tenant-1", "--output", "none"}},
+		{GraphLoginScope, []string{"login", "--tenant", "tenant-1", "--scope", "https://graph.microsoft.com//.default", "--output", "none"}},
+	} {
+		command, err := RefreshLoginCommand(" tenant-1 ", tc.scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := command.Output()
+		if err != nil {
+			t.Fatal(azureCLIError(out, err))
+		}
+		var child struct {
+			Args            []string
+			LoginExperience string
+		}
+		if err := json.Unmarshal(out, &child); err != nil {
+			t.Fatalf("decode child output %q: %v", out, err)
+		}
+		if !reflect.DeepEqual(child.Args, tc.want) || child.LoginExperience != "off" {
+			t.Fatalf("child = %#v, want args %#v with selector off", child, tc.want)
+		}
+	}
+	if _, err := RefreshLoginCommand(" ", ""); err == nil {
+		t.Fatal("expected missing tenant to be rejected")
+	}
+}
+
 func TestAzureCLILauncherPreservesExitDetails(t *testing.T) {
 	installAzureCLILauncher(t)
 	t.Setenv("PIM_TEST_AZ_ERROR", "1")

@@ -47,6 +47,7 @@ func Run() error {
 		Tenants:             auth,
 		CheckAccount:        auth.CheckAccount,
 		StepUpCommand:       azureauth.StepUpLoginCommand,
+		CLIRefreshCommand:   azureauth.RefreshLoginCommand,
 		ARMAuthentication:   auth.ARMAuthentication,
 		CheckUpdate:         checkLatest,
 	}

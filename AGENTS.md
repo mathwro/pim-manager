@@ -63,7 +63,7 @@ The TUI should depend on interfaces rather than concrete Azure clients. Provider
 - If the user is not signed in, show the exact `az login` command and provide a retry path.
 - List tenants from the existing Azure CLI session on startup; auto-select one tenant and show a selection menu only when multiple tenants are available.
 - Tenant rows show `Display Name (default.domain)` when both values exist and retain the tenant ID for disambiguation; preserve name-only, domain-only, and ID-only fallbacks.
-- Tenant selection is session-local. Scope token acquisition, discovery, authentication checks, and activation to the selected tenant without running `az account set` or changing Azure CLI configuration.
+- Tenant selection is session-local. Scope token acquisition, discovery, authentication checks, and activation to the selected tenant without running `az account set` to switch tenants or changing Azure CLI configuration.
 - Changing tenants clears tenant-specific workflow state, and stale tenant/discovery results must not cross tenant boundaries.
 - Animate the loading spinner during initial tenant discovery and refresh.
 - Standard MFA-only Azure Resource activations reuse the exact checked ARM token from the current Azure CLI session; ARM/PIM remains authoritative for MFA enforcement.
@@ -74,7 +74,9 @@ The TUI should depend on interfaces rather than concrete Azure clients. Provider
 - Pin the checked service token (ARM or Graph) to every activation request in its batch; do not fetch a different token between validation and submission.
 - Read-only ARM lookups may reuse the in-memory per-tenant ARM token (`azureauth.CachedTokens`); drop it on refresh, tenant, account, or principal change. Activation fetches its own checked token. Only reads retry `429`; activation PUTs never retry.
 - For group-derived Azure role eligibilities, preserve the linked group eligibility schedule but use the authenticated user's principal ID as the `SelfActivate` target.
-- Disable Azure CLI's subscription selector only for the child step-up process; do not mutate the user's global CLI configuration.
+- Disable Azure CLI's subscription selector only for child `az login` processes (step-up and post-activation sign-in refresh); do not mutate the user's global CLI configuration.
+- Wrap every interactive `az login` in `azureauth.PreserveDefaultSubscription`: `az login --tenant` replaces a default subscription from another tenant, so restore the previous default with `az account set` when the login changed it.
+- After a batch with `activated` results, offer (never run automatically) a post-activation Azure CLI sign-in refresh: `az login --tenant` for Azure Resources, the Graph scope for Entra Roles, both for Groups; recheck the account afterward.
 - Connect Graph only after explicit user action; explain Microsoft Graph Command Line Tools branding before opening the browser. Share the session across Entra Roles and Groups, clear it on tenant/principal changes, and reject stale callbacks. Use a known checked CLI username as a login hint without forcing account selection; returned identity checks remain authoritative.
 - Before Graph submission and retries, check the selected tenant, CLI/Graph principal, required scopes, and policy claims. Cancel queued submissions on quit or workflow reset; never automatically replay activation requests.
 - Discovery failures are isolated to the relevant top-level section.

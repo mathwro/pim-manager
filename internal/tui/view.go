@@ -650,6 +650,9 @@ func (m Model) summaryContent() string {
 		}
 		b.WriteString("\n")
 	}
+	if note := m.cliRefreshNote(); note != "" {
+		b.WriteString("\n" + note + "\n")
+	}
 	return lipgloss.NewStyle().Width(m.summaryViewport.Width).Render(b.String())
 }
 

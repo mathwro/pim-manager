@@ -277,15 +277,33 @@ func StepUpLoginCommand(tenantID string, mfaRequired bool, authenticationContext
 		return nil, fmt.Errorf("encode step-up claims: %w", err)
 	}
 	claims := base64.StdEncoding.EncodeToString(claimsJSON)
-	command, err := newCLICommand(
-		context.Background(), "az", "login",
-		"--tenant", tenantID,
-		"--scope", "https://management.core.windows.net//.default",
-		"--claims-challenge", claims,
-		"--output", "none",
-	)
+	return loginCommand(tenantID, "Azure CLI step-up", "--scope", arm.Resource+"/.default", "--claims-challenge", claims)
+}
+
+// GraphLoginScope makes `az login` issue a fresh Microsoft Graph token.
+const GraphLoginScope = "https://graph.microsoft.com//.default"
+
+// RefreshLoginCommand builds an interactive `az login` that replaces Azure
+// CLI's cached token for one resource after activation. An empty scope uses
+// Azure CLI's default (ARM), which also re-enumerates the tenant's subscriptions.
+func RefreshLoginCommand(tenantID, scope string) (*exec.Cmd, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	if tenantID == "" {
+		return nil, errors.New("Azure tenant ID is required to refresh the Azure CLI sign-in")
+	}
+	var args []string
+	if scope = strings.TrimSpace(scope); scope != "" {
+		args = []string{"--scope", scope}
+	}
+	return loginCommand(tenantID, "Azure CLI sign-in refresh", args...)
+}
+
+// loginCommand disables Azure CLI's subscription selector only for the child process.
+func loginCommand(tenantID, purpose string, args ...string) (*exec.Cmd, error) {
+	args = append(append([]string{"login", "--tenant", tenantID}, args...), "--output", "none")
+	command, err := newCLICommand(context.Background(), "az", args...)
 	if err != nil {
-		return nil, fmt.Errorf("construct Azure CLI step-up command: %w", err)
+		return nil, fmt.Errorf("construct %s command: %w", purpose, err)
 	}
 	command.Env = append(command.Environ(), "AZURE_CORE_LOGIN_EXPERIENCE_V2=off")
 	return command, nil

@@ -143,6 +143,8 @@ type Model struct {
 	// policyPrefetch marks that in-flight load as a background prefetch nobody waits on.
 	policyPrefetch bool
 	scopePicker    scopePickerState
+	cliRefreshCheck int
+	cliRefreshErr   error
 	err            error
 	helpVisible    bool
 	width          int
@@ -338,6 +340,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleDescendantScopesDiscovered(typed)
 	case scopedAssignmentPreparedMsg:
 		return m.handleScopedAssignmentPrepared(typed)
+	case cliRefreshCompletedMsg:
+		return m.cliRefreshCompleted(typed)
 	case assignmentsDiscoveredMsg:
 		key := discoveryKey{tenantID: typed.tenantID, section: typed.section}
 		if typed.checkID != m.discoveryCheck || typed.tenantID != m.selectedTenant.ID || typed.section != m.activeSection {
@@ -531,6 +535,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancelDiscovery(true)
 		delete(m.discoveryCache, discoveryKey{tenantID: m.selectedTenant.ID, section: m.activeSection})
 		m.summary = newSummaryWithInputs(typed.results, m.summary.justification, m.summary.durations)
+		m.cliRefreshErr = nil
 		m.screen = ScreenSummary
 		m.syncSummaryViewportSize()
 		m.refreshSummaryViewport()
@@ -1073,7 +1078,7 @@ func (m Model) startStepUp(selected []pim.EligibleAssignment, mfaRequired bool, 
 	tenantID, checkID := m.selectedTenant.ID, m.authenticationCheck
 	m.beginOperation("authentication")
 	m.recordActivity("Starting step-up authentication", false)
-	return m, tea.ExecProcess(command, func(err error) tea.Msg {
+	return m, tea.Exec(azureauth.PreserveDefaultSubscription(command), func(err error) tea.Msg {
 		return stepUpCompletedMsg{selected: selected, origin: origin, principalID: principalID, tenantID: tenantID, checkID: checkID, err: err}
 	})
 }
@@ -1162,6 +1167,11 @@ func (m Model) updateSummary(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.beginDiscovery(m.activeSection, true)
 	case tea.KeyRunes:
 		switch string(key.Runes) {
+		case "l":
+			if m.canRefreshCLI() {
+				return m.startCLIRefresh(cliRefreshScopes(m.activeSection))
+			}
+			return m, nil
 		case "h":
 			m.screen = ScreenHome
 			return m, nil
@@ -1393,6 +1403,7 @@ func (m *Model) clearTenantWorkflow() {
 	m.duration.SetValue("")
 	m.durationIndex = 0
 	m.summary = summary{}
+	m.cliRefreshErr = nil
 	m.err = nil
 }
 
