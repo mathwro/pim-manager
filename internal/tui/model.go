@@ -44,11 +44,13 @@ const (
 )
 
 type Runtime struct {
-	Entra               AssignmentProvider
-	AzureResources      AssignmentProvider
-	Groups              AssignmentProvider
-	Tenants             TenantProvider
-	StepUpCommand       func(string, bool, string) (*exec.Cmd, error)
+	Entra          AssignmentProvider
+	AzureResources AssignmentProvider
+	Groups         AssignmentProvider
+	Tenants        TenantProvider
+	StepUpCommand  func(string, bool, string) (*exec.Cmd, error)
+	// CLIRefreshCommand builds the interactive `az login` that replaces cached Azure CLI tokens after activation.
+	CLIRefreshCommand   func(tenantID, scope string) (*exec.Cmd, error)
 	ARMAuthentication   func(context.Context, bool, string) (azureauth.ARMAuthentication, error)
 	CheckUpdate         func(context.Context) (string, error)
 	CheckAccount        func(context.Context) (azureauth.AccountHealth, error)
@@ -141,14 +143,14 @@ type Model struct {
 	// policyTargets maps assignment IDs to the scopes of the in-flight Azure policy load.
 	policyTargets map[string]string
 	// policyPrefetch marks that in-flight load as a background prefetch nobody waits on.
-	policyPrefetch bool
-	scopePicker    scopePickerState
+	policyPrefetch  bool
+	scopePicker     scopePickerState
 	cliRefreshCheck int
 	cliRefreshErr   error
-	err            error
-	helpVisible    bool
-	width          int
-	height         int
+	err             error
+	helpVisible     bool
+	width           int
+	height          int
 }
 
 type activationFormField int
